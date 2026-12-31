@@ -16,11 +16,13 @@ import {
   FiMicOff, 
   FiVideo, 
   FiVideoOff, 
-  FiPhone
+  FiPhone,
+  FiEye
 } from "react-icons/fi";
 import { toast } from 'react-toastify';
 import axios from '../api/axios';
 import Navbar from '../components/Navbar';
+import { useBodyLanguageTracker } from '../hooks/useBodyLanguageTracker';
 
 // Embedding the generated avatar
 import InterviewerAvatar from '../assets/interviewer.png';
@@ -37,11 +39,22 @@ const MockInterview = () => {
   const [feedback, setFeedback] = useState(null);
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [bodyLanguageEnabled, setBodyLanguageEnabled] = useState(true);
   
   const videoRef = useRef(null);
   const timerRef = useRef(null);
   const recognitionRef = useRef(null);
   const synthesisRef = useRef(window.speechSynthesis);
+
+  const {
+    status: trackerStatus,
+    getSummary: getBodyLanguageSummary,
+    reset: resetBodyLanguage,
+  } = useBodyLanguageTracker({
+    videoRef,
+    enabled: bodyLanguageEnabled && !isCameraOff,
+    isActive: step === 'interviewing',
+  });
 
   // Toggle Controls
   const toggleCamera = () => {
@@ -242,6 +255,7 @@ const MockInterview = () => {
       const response = await axios.post('/interview/start');
       setQuestions(response.data.questions);
       setAnswers(new Array(response.data.questions.length).fill(''));
+      resetBodyLanguage();
       setStep('interviewing');
       
       // Initial greeting
@@ -283,10 +297,12 @@ const MockInterview = () => {
     stopCamera();
     setStep('analyzing');
     
+    const bodyLanguageMetrics = bodyLanguageEnabled ? getBodyLanguageSummary() : null;
     try {
       const response = await axios.post('/interview/feedback', {
         questions,
-        answers
+        answers: finalAnswers,
+        ...(bodyLanguageMetrics ? { bodyLanguageMetrics } : {}),
       });
       setFeedback(response.data);
       setStep('results');
@@ -338,6 +354,21 @@ const MockInterview = () => {
                 </div>
               </div>
 
+              <label className="mb-8 inline-flex items-center gap-3 cursor-pointer bg-slate-800/60 border border-slate-700 px-5 py-3 rounded-2xl text-left hover:border-sky-500/50 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={bodyLanguageEnabled}
+                  onChange={(e) => setBodyLanguageEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-sky-500"
+                />
+                <FiEye className="w-5 h-5 text-sky-400 shrink-0" />
+                <div>
+                  <span className="font-bold text-sm text-white block">Enable Body Language Insights (Beta)</span>
+                  <span className="text-xs text-slate-400">Runs 100% locally via MediaPipe — video never leaves your device.</span>
+                </div>
+              </label>
+
+              <div>
               <button
                 onClick={startInterview}
                 disabled={isLoading}
@@ -346,6 +377,7 @@ const MockInterview = () => {
                 {isLoading ? 'Connecting to Meeting...' : 'Join Interview'}
                 <HiOutlineChevronRight className="w-6 h-6 group-hover:translate-x-1 transition-transform" />
               </button>
+              </div>
             </motion.div>
           )}
 
@@ -401,6 +433,20 @@ const MockInterview = () => {
                     <span className="font-bold">You (Candidate)</span>
                     {isListening && <FiMic className="text-emerald-400 animate-pulse" />}
                   </div>
+                  {bodyLanguageEnabled && !isCameraOff && (
+                    <div className="absolute top-6 right-6 flex items-center gap-2 bg-black/50 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 text-xs font-semibold">
+                      <FiEye className={trackerStatus === 'active' ? 'text-sky-400' : 'text-slate-400'} />
+                      <span className="text-slate-200">
+                        {trackerStatus === 'loading'
+                          ? 'Loading Vision AI...'
+                          : trackerStatus === 'active'
+                          ? 'Tracking locally'
+                          : trackerStatus === 'error'
+                          ? 'Vision unavailable'
+                          : 'Vision ready'}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -515,6 +561,52 @@ const MockInterview = () => {
                   </div>
                 </div>
               </div>
+
+              {feedback.bodyLanguageMetrics && (
+                <div className="bg-slate-800/50 p-8 rounded-[2.5rem] border border-slate-700 space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <h3 className="text-2xl font-black flex items-center gap-3">
+                      <FiEye className="text-sky-400" /> Body Language & Presence
+                    </h3>
+                    <span className="text-xs font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-full w-fit">
+                      Analyzed locally via MediaPipe
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <div className="bg-slate-900/60 p-4 rounded-2xl border border-slate-700/70 text-center">
+                      <div className="text-3xl font-black text-sky-400">{feedback.bodyLanguageMetrics.eyeContactPercent}%</div>
+                      <div className="text-xs text-slate-400 mt-1">Eye Contact</div>
+                    </div>
+                    <div className="bg-slate-900/60 p-4 rounded-2xl border border-slate-700/70 text-center">
+                      <div className="text-3xl font-black text-emerald-400">{feedback.bodyLanguageMetrics.faceCenteredPercent}%</div>
+                      <div className="text-xs text-slate-400 mt-1">Centered in Frame</div>
+                    </div>
+                    <div className="bg-slate-900/60 p-4 rounded-2xl border border-slate-700/70 text-center">
+                      <div className="text-3xl font-black text-amber-400">{feedback.bodyLanguageMetrics.smilePercent}%</div>
+                      <div className="text-xs text-slate-400 mt-1">Warm Expression</div>
+                    </div>
+                    <div className="bg-slate-900/60 p-4 rounded-2xl border border-slate-700/70 text-center">
+                      <div className="text-3xl font-black text-slate-200">{feedback.bodyLanguageMetrics.lookAwayCount}</div>
+                      <div className="text-xs text-slate-400 mt-1">Look-Aways</div>
+                    </div>
+                  </div>
+                  {feedback.bodyLanguageFeedback && (
+                    <div className="space-y-3">
+                      <p className="text-slate-300">{feedback.bodyLanguageFeedback.summary}</p>
+                      {Array.isArray(feedback.bodyLanguageFeedback.tips) && feedback.bodyLanguageFeedback.tips.length > 0 && (
+                        <ul className="space-y-2">
+                          {feedback.bodyLanguageFeedback.tips.map((tip, idx) => (
+                            <li key={idx} className="text-sm text-slate-400 flex gap-2">
+                              <span className="text-sky-400 font-bold">•</span>
+                              <span>{tip}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex justify-center">
                 <button

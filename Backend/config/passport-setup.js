@@ -44,8 +44,13 @@ passport.use(
                     const existingLocalUser=await User.findOne({email:newUser.email});
                     if(existingLocalUser && !existingLocalUser.googleId)
                         {
-                            console.error("Email already registered with a local account:",newUser.email);
-                            return done(new Error("This email is already registered with a local account. Please log in using your password or contact support to link accounts."),null);                            
+                            existingLocalUser.googleId = profile.id;
+                            if (!existingLocalUser.avatar && newUser.avatar) {
+                                existingLocalUser.avatar = newUser.avatar;
+                            }
+                            await existingLocalUser.save();
+                            console.log("Linked Google account to existing local user:", existingLocalUser.email);
+                            return done(null, existingLocalUser);
                         }
                     else if(existingLocalUser && existingLocalUser.googleId && existingLocalUser.googleId!==profile.id){
                         console.error('Another Google account already registered with this email:',newUser.email);

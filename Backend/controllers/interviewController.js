@@ -50,11 +50,37 @@ export const startInterview = async (req, res) => {
 
 export const getInterviewFeedback = async (req, res) => {
     try {
-        const { questions, answers } = req.body;
+        const { questions, answers, bodyLanguageMetrics } = req.body;
         
         if (!questions || !answers || questions.length !== answers.length) {
             return res.status(400).json({ message: "Invalid interview data provided." });
         }
+
+        const hasBodyLanguage =
+            bodyLanguageMetrics &&
+            typeof bodyLanguageMetrics.eyeContactPercent === "number";
+
+        const bodyLanguageSection = hasBodyLanguage
+            ? `
+        Client-Side Body Language Metrics (processed locally via MediaPipe, video never uploaded):
+        - Eye contact toward camera: ${bodyLanguageMetrics.eyeContactPercent}%
+        - Face centered in frame: ${bodyLanguageMetrics.faceCenteredPercent}%
+        - Face visible in frame: ${bodyLanguageMetrics.faceVisiblePercent}%
+        - Natural smile / warm expression: ${bodyLanguageMetrics.smilePercent}%
+        - Look-away transitions: ${bodyLanguageMetrics.lookAwayCount}
+        - Samples analyzed: ${bodyLanguageMetrics.samplesAnalyzed}
+
+        Include a brief, supportive "bodyLanguageFeedback" object in your response with practical non-verbal coaching tips (avoid harsh penalties for natural eye movement).
+        `
+            : "";
+
+        const bodyLanguageJsonHint = hasBodyLanguage
+            ? `,
+            "bodyLanguageFeedback": {
+                "summary": "...",
+                "tips": ["...", "..."]
+            }`
+            : "";
 
         const prompt = `
         You are an expert technical interviewer. Evaluate the following mock interview responses.
@@ -63,7 +89,7 @@ export const getInterviewFeedback = async (req, res) => {
 
         Interview Data:
         ${questions.map((q, i) => `Q: ${q}\nA: ${answers[i]}`).join('\n\n')}
-
+        ${bodyLanguageSection}
         Response MUST be a JSON object with this structure:
         {
             "feedbacks": [
@@ -72,12 +98,15 @@ export const getInterviewFeedback = async (req, res) => {
             ],
             "overallScore": 8.5,
             "summary": "...",
-            "improvements": ["...", "..."]
+            "improvements": ["...", "..."]${bodyLanguageJsonHint}
         }
         Return ONLY the JSON object.
         `;
 
         const feedback = await generateJSONContent(prompt, "You are an expert technical interviewer evaluating a mock session.");
+        if (hasBodyLanguage) {
+            feedback.bodyLanguageMetrics = bodyLanguageMetrics;
+        }
         res.status(200).json(feedback);
     } catch (error) {
         console.error("Error generating interview feedback:", error);
