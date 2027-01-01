@@ -113,3 +113,69 @@ export const getInterviewFeedback = async (req, res) => {
         res.status(500).json({ message: "Failed to generate interview feedback." });
     }
 };
+
+export const getFollowUpQuestion = async (req, res) => {
+    try {
+        const { previousQuestion, previousAnswer, nextPlannedQuestion, history = [] } = req.body;
+
+        if (!previousQuestion || !nextPlannedQuestion) {
+            return res.status(400).json({ message: "previousQuestion and nextPlannedQuestion are required." });
+        }
+
+        const trimmedAnswer = (previousAnswer || "").trim();
+        if (trimmedAnswer.length < 20) {
+            return res.status(200).json({
+                question: nextPlannedQuestion,
+                isFollowUp: false,
+            });
+        }
+
+        const historyContext = Array.isArray(history) && history.length > 0
+            ? history.map((item, i) => `Q${i + 1}: ${item.question}\nA${i + 1}: ${item.answer}`).join("\n\n")
+            : "";
+
+        const prompt = `
+        You are an elite technical interviewer conducting a live, conversational interview.
+        Based on the candidate's latest answer, generate ONE sharp, realistic follow-up question that probes deeper into a technology, architecture choice, trade-off, or vague claim they just mentioned.
+        If their answer gives nothing specific to probe, smoothly use the planned next question instead.
+
+        ${historyContext ? `Previous Conversation:\n${historyContext}\n\n` : ""}
+        Latest Question: ${previousQuestion}
+        Candidate's Answer: ${trimmedAnswer}
+
+        Planned Next Question (fallback): ${nextPlannedQuestion}
+
+        Keep the question concise (1-2 sentences) so it sounds natural when spoken aloud.
+
+        Response MUST be a JSON object:
+        {
+            "question": "...",
+            "isFollowUp": true
+        }
+        Return ONLY the JSON object.
+        `;
+
+        const result = await generateJSONContent(
+            prompt,
+            "You are an elite technical interviewer asking adaptive follow-up questions."
+        );
+
+        if (!result || typeof result.question !== "string" || !result.question.trim()) {
+            return res.status(200).json({
+                question: nextPlannedQuestion,
+                isFollowUp: false,
+            });
+        }
+
+        res.status(200).json({
+            question: result.question.trim(),
+            isFollowUp: Boolean(result.isFollowUp),
+        });
+    } catch (error) {
+        console.warn("Adaptive follow-up generation failed, using planned question:", error.message);
+        res.status(200).json({
+            question: req.body.nextPlannedQuestion,
+            isFollowUp: false,
+        });
+    }
+};

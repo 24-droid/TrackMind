@@ -1,5 +1,5 @@
 import express from "express";
-import { startInterview, getInterviewFeedback } from "../controllers/interviewController.js";
+import { startInterview, getInterviewFeedback, getFollowUpQuestion } from "../controllers/interviewController.js";
 import { protect } from "../middleware/authMiddleware.js";
 
 import { textToSpeech, speechToText } from "../utils/sarvamService.js";
@@ -9,6 +9,7 @@ import upload from "../utils/multerConfig.js";
 const router = express.Router();
 
 router.post("/start", protect, startInterview);
+router.post("/follow-up", protect, getFollowUpQuestion);
 router.post("/feedback", protect, getInterviewFeedback);
 
 router.post("/tts", protect, async (req, res) => {

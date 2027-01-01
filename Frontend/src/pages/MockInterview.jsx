@@ -40,6 +40,7 @@ const MockInterview = () => {
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [bodyLanguageEnabled, setBodyLanguageEnabled] = useState(true);
+  const [isCurrentFollowUp, setIsCurrentFollowUp] = useState(false);
   
   const videoRef = useRef(null);
   const timerRef = useRef(null);
@@ -278,6 +279,7 @@ const MockInterview = () => {
       const response = await axios.post('/interview/start');
       setQuestions(response.data.questions);
       setAnswers(new Array(response.data.questions.length).fill(''));
+      setIsCurrentFollowUp(false);
       resetBodyLanguage();
       setStep('interviewing');
       
@@ -309,8 +311,34 @@ const MockInterview = () => {
 
       if (currentQuestionIndex < questions.length - 1) {
         const nextIndex = currentQuestionIndex + 1;
+        let nextQuestionText = questions[nextIndex];
+        let followUpFlag = false;
+
+        try {
+          const history = questions.slice(0, currentQuestionIndex).map((q, i) => ({
+            question: q,
+            answer: updatedAnswers[i] || '',
+          }));
+          const followUpRes = await axios.post('/interview/follow-up', {
+            previousQuestion: questions[currentQuestionIndex],
+            previousAnswer: finalTranscript,
+            nextPlannedQuestion: questions[nextIndex],
+            history,
+          });
+          if (followUpRes.data?.question) {
+            nextQuestionText = followUpRes.data.question;
+            followUpFlag = Boolean(followUpRes.data.isFollowUp);
+          }
+        } catch (err) {
+          console.warn('Follow-up generation failed, using planned question:', err.message);
+        }
+
+        const updatedQuestions = [...questions];
+        updatedQuestions[nextIndex] = nextQuestionText;
+        setQuestions(updatedQuestions);
+        setIsCurrentFollowUp(followUpFlag);
         setCurrentQuestionIndex(nextIndex);
-        await speakQuestion(questions[nextIndex]);
+        await speakQuestion(nextQuestionText);
       } else {
         await handleSubmitInterview(updatedAnswers);
       }
@@ -430,7 +458,14 @@ const MockInterview = () => {
                     <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                     Live Connection
                   </div>
-                  <span className="text-slate-400 font-medium">Technical Interview - 1st Round</span>
+                  <span className="text-slate-400 font-medium">
+                    Technical Interview - Q{currentQuestionIndex + 1}/{questions.length}
+                  </span>
+                  {isCurrentFollowUp && (
+                    <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 text-sky-400 border border-sky-500/30 text-xs font-bold uppercase">
+                      Follow-Up
+                    </span>
+                  )}
                 </div>
                 <div className="bg-slate-900 px-4 py-2 rounded-xl font-mono text-xl text-sky-500 font-bold border border-slate-700">
                   {formatTime(timeLeft)}
