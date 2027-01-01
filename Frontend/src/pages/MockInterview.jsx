@@ -45,6 +45,8 @@ const MockInterview = () => {
   const timerRef = useRef(null);
   const recognitionRef = useRef(null);
   const synthesisRef = useRef(window.speechSynthesis);
+  const currentAudioRef = useRef(null);
+  const isTransitioningRef = useRef(false);
 
   const {
     status: trackerStatus,
@@ -186,8 +188,20 @@ const MockInterview = () => {
     return () => clearInterval(timerRef.current);
   }, [step, timeLeft]);
 
+  const stopCurrentAudio = () => {
+    if (currentAudioRef.current) {
+      currentAudioRef.current.pause();
+      currentAudioRef.current.currentTime = 0;
+      currentAudioRef.current = null;
+    }
+    if (synthesisRef.current) {
+      synthesisRef.current.cancel();
+    }
+  };
+
   // AI Speaking logic with Sarvam AI and Browser Fallback
   const speakQuestion = async (text) => {
+    stopCurrentAudio();
     setIsSpeaking(true);
     setIsListening(false);
     if (recognitionRef.current) recognitionRef.current.stop();
@@ -196,9 +210,13 @@ const MockInterview = () => {
       // 1. Try Sarvam AI via our Backend
       const response = await axios.post('/interview/tts', { text });
       const audio = new Audio(`data:audio/wav;base64,${response.data.audio}`);
+      currentAudioRef.current = audio;
       
       return new Promise((resolve) => {
         audio.onended = () => {
+          if (currentAudioRef.current === audio) {
+            currentAudioRef.current = null;
+          }
           setIsSpeaking(false);
           setIsListening(true);
           if (recognitionRef.current) recognitionRef.current.start();
@@ -209,7 +227,12 @@ const MockInterview = () => {
           }
           resolve();
         };
-        audio.onerror = () => { throw new Error("Audio playback failed"); };
+        audio.onerror = () => {
+          if (currentAudioRef.current === audio) {
+            currentAudioRef.current = null;
+          }
+          throw new Error("Audio playback failed");
+        };
         audio.play();
       });
 
@@ -271,37 +294,49 @@ const MockInterview = () => {
   };
 
   const handleNextQuestion = async () => {
+    if (isTransitioningRef.current || isLoading || isSpeaking) return;
+    isTransitioningRef.current = true;
     setIsLoading(true);
     if (recognitionRef.current) recognitionRef.current.stop();
     setIsListening(false);
 
-    // Get high-accuracy transcript from Sarvam
-    const finalTranscript = await stopRecordingAndGetTranscript();
-    const updatedAnswers = [...answers];
-    updatedAnswers[currentQuestionIndex] = finalTranscript;
-    setAnswers(updatedAnswers);
+    try {
+      // Get high-accuracy transcript from Sarvam
+      const finalTranscript = await stopRecordingAndGetTranscript();
+      const updatedAnswers = [...answers];
+      updatedAnswers[currentQuestionIndex] = finalTranscript;
+      setAnswers(updatedAnswers);
 
-    if (currentQuestionIndex < questions.length - 1) {
-      const nextIndex = currentQuestionIndex + 1;
-      setCurrentQuestionIndex(nextIndex);
-      await speakQuestion(questions[nextIndex]);
-    } else {
-      handleSubmitInterview(updatedAnswers);
+      if (currentQuestionIndex < questions.length - 1) {
+        const nextIndex = currentQuestionIndex + 1;
+        setCurrentQuestionIndex(nextIndex);
+        await speakQuestion(questions[nextIndex]);
+      } else {
+        await handleSubmitInterview(updatedAnswers);
+      }
+    } finally {
+      setIsLoading(false);
+      isTransitioningRef.current = false;
     }
-    setIsLoading(false);
   };
 
   const handleSubmitInterview = async (finalAnswers = answers) => {
     clearInterval(timerRef.current);
+    stopCurrentAudio();
     if (recognitionRef.current) recognitionRef.current.stop();
     stopCamera();
     setStep('analyzing');
+
+    // Only evaluate questions that were actually asked
+    const askedCount = Math.min(currentQuestionIndex + 1, questions.length);
+    const askedQuestions = questions.slice(0, askedCount);
+    const askedAnswers = (Array.isArray(finalAnswers) ? finalAnswers : answers).slice(0, askedCount);
     
     const bodyLanguageMetrics = bodyLanguageEnabled ? getBodyLanguageSummary() : null;
     try {
       const response = await axios.post('/interview/feedback', {
-        questions,
-        answers: finalAnswers,
+        questions: askedQuestions,
+        answers: askedAnswers,
         ...(bodyLanguageMetrics ? { bodyLanguageMetrics } : {}),
       });
       setFeedback(response.data);
@@ -476,7 +511,8 @@ const MockInterview = () => {
 
                   <button 
                     onClick={handleNextQuestion}
-                    className="bg-white text-slate-900 font-black px-8 py-4 rounded-2xl flex items-center gap-2 hover:bg-slate-100 transition-all active:scale-95"
+                    disabled={isLoading || isSpeaking}
+                    className="bg-white text-slate-900 font-black px-8 py-4 rounded-2xl flex items-center gap-2 hover:bg-slate-100 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {currentQuestionIndex === questions.length - 1 ? "Finish Interview" : "Next Question"}
                     <HiOutlineArrowRight className="w-5 h-5" />
